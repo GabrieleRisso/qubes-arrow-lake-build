@@ -1,0 +1,15 @@
+host:
+  rpm:
+    build:
+    - libvirt.spec
+    - libvirt-python.spec
+source:
+  files:
+  - url: https://download.libvirt.org/libvirt-@VERSION@.tar.xz
+    signature: https://download.libvirt.org/libvirt-@VERSION@.tar.xz.asc
+    pubkeys: &id001
+    - redhat-jiri-denemark-key.asc
+    - redhat-veillard-key.asc
+  - url: https://download.libvirt.org/python/libvirt-python-@VERSION@.tar.gz
+    signature: https://download.libvirt.org/python/libvirt-python-@VERSION@.tar.gz.asc
+    pubkeys: *id001

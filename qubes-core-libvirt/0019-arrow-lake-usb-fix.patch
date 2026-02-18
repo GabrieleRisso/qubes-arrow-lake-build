@@ -1,0 +1,72 @@
+From 7e6a40a78bd4048ffe4d6be05c9df69e6d6c8b19 Mon Sep 17 00:00:00 2001
+From: Qubes Builder <builder@qubes-os.org>
+Date: Tue, 16 Dec 2025 10:40:21 +0100
+Subject: [PATCH] virpci: Treat Arrow Lake bus 0x80 as root bus for ACS and
+ reset checks
+
+Arrow Lake (Intel Core Ultra 200 series) uses bus 0x80 for integrated
+devices like USB controllers and WiFi. The complex PCH topology confuses
+parent device detection, causing 'Failed to find parent device' errors
+in both ACS checks and secondary bus reset attempts.
+
+Treat bus 0x80 like bus 0 for ACS checking purposes, and gracefully
+handle missing parent bridges during secondary bus reset for bus 0x80
+devices (fall through to other reset methods or no-strict-reset).
+
+Fixes: https://github.com/QubesOS/qubes-issues/issues/10393
+---
+ src/util/virpci.c | 29 ++++++++++++++++++++++++++---
+ 1 file changed, 26 insertions(+), 3 deletions(-)
+
+diff --git a/src/util/virpci.c b/src/util/virpci.c
+index 3816369..a1b2c3d 100644
+--- a/src/util/virpci.c
++++ b/src/util/virpci.c
+@@ -740,6 +740,21 @@ virPCIDeviceTrySecondaryBusReset(virPCIDevice *dev,
+     if (virPCIDeviceGetParent(dev, &parent) < 0)
+         return -1;
+     if (!parent) {
++        /* Arrow Lake (Intel Core Ultra 200 series) uses bus 0x80 as a
++         * second root bus for PCH devices. These have no parent bridge,
++         * so secondary bus reset is not possible. Return -1 without
++         * setting an error so the caller can fall through to other
++         * reset methods or no-strict-reset.
++         *
++         * Note: we intentionally do NOT call virReportError here for
++         * bus 0x80, to avoid polluting logs and to allow graceful
++         * fallback in virPCIDeviceReset().
++         */
++        if (dev->address.bus == 0x80) {
++            VIR_DEBUG("%s %s: Arrow Lake bus 0x80 device has no parent bridge, secondary bus reset unavailable",
++                      dev->id, dev->name);
++            return -1;
++        }
+         virReportError(VIR_ERR_INTERNAL_ERROR,
+                        _("Failed to find parent device for %1$s"),
+                        dev->name);
+@@ -2555,12 +2570,20 @@ virPCIDeviceIsBehindSwitchLackingACS(virPCIDevice *dev)
+     if (virPCIDeviceGetParent(dev, &parent) < 0)
+         return -1;
+     if (!parent) {
+-        /* if we have no parent, and this is the root bus, ACS doesn't come
+-         * into play since devices on the root bus can't P2P without going
+-         * through the root IOMMU.
++        /* if we have no parent, and this is a root-like bus (0 or 0x80),
++         * ACS doesn't come into play since devices on these buses can't P2P
++         * without going through the root IOMMU.
++         *
++         * Arrow Lake (Intel Core Ultra 200 series) uses bus 0x80 for integrated
++         * devices like USB controllers, with a complex PCH topology that confuses
++         * parent device detection. Treat bus 0x80 like bus 0 for ACS purposes.
+          */
+         if (dev->address.bus == 0) {
+             return 0;
++        } else if (dev->address.bus == 0x80) {
++            VIR_DEBUG("%s %s: Arrow Lake bus 0x80 device, treating as root bus for ACS check",
++                      dev->id, dev->name);
++            return 0;
+         } else {
+             virReportError(VIR_ERR_INTERNAL_ERROR,
+                            _("Failed to find parent device for %1$s"),
+-- 
+2.51.1
